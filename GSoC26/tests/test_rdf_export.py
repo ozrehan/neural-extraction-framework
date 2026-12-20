@@ -142,6 +142,28 @@ check("hour 25 is not a dateTime (falls back, counted)",
       _date_case("2026-01-15T25:00:00Z", rel="eventDate"), (None, 1))
 check("Feb 30 is not a dateTime (falls back, counted)",
       _date_case("2026-02-30T10:00:00", rel="eventDate"), (None, 1))
+# End-of-day 24:00:00 is valid xsd:dateTime (XSD 3.2.7.1); it is
+# emitted as the equivalent next-day 00:00:00, not a string fallback.
+def _datetime_value(obj):
+    gg, ss = rdf_export.export_record(
+        record_for([{"sub": "X", "rel": "eventDate", "obj": obj}]),
+        FAKE_ONTOLOGY)
+    lits = [(str(o), str(o.datatype) if o.datatype is not None else None)
+            for (s, p, o, gr) in quads_of(gg)
+            if str(p).endswith("/eventDate")]
+    return lits[0] if lits else (None, None)
+
+check("end-of-day 24:00:00Z normalised to next-day midnight",
+      _datetime_value("2026-01-15T24:00:00Z"),
+      # rdflib renders the Z offset as +00:00 in str(Literal).
+      ("2026-01-16T00:00:00+00:00", XSD + "dateTime"))
+check("end-of-day across a year boundary, offset kept",
+      _datetime_value("2026-12-31T24:00:00+05:30"),
+      ("2027-01-01T00:00:00+05:30", XSD + "dateTime"))
+check("24:00:01 is not end-of-day (falls back, counted)",
+      _date_case("2026-01-15T24:00:01Z", rel="eventDate"), (None, 1))
+check("Feb 30 at 24:00:00 is still impossible (falls back, counted)",
+      _date_case("2026-02-30T24:00:00Z", rel="eventDate"), (None, 1))
 # Shape inference (no range): the same month check applies.
 g, st = rdf_export.export_record(
     record_for([{"sub": "X", "rel": "unknownPred", "obj": '"2026-13"'}]),
@@ -235,6 +257,20 @@ check("sentence ID with a space is percent-encoded in the graph IRI",
       "#sentence=chapter%201" in text, True)
 check("encoded sentence graph parses back",
       parse_nquads(text), len(quads_of(g)))
+# A literal % in a sentence ID must not collide with an encoded form:
+# "a/b" -> a%2Fb and "a%2Fb" -> a%252Fb are different graphs.
+_graphs = []
+for _sid in ("a/b", "a%2Fb"):
+    _g, _st = rdf_export.export_record(
+        record_for([{"sub": "X", "rel": "birthPlace", "obj": "Some Place"}],
+                   sentence_id=_sid),
+        FAKE_ONTOLOGY)
+    _graphs.append(sorted({graph_id(q) for q in quads_of(_g)
+                           if "#sentence=" in graph_id(q)}))
+check("sentence IDs a/b and a%2Fb do not share a graph",
+      _graphs,
+      [["urn:nef:extraction#sentence=a%2Fb"],
+       ["urn:nef:extraction#sentence=a%252Fb"]])
 
 # --- CodeRabbit review of PR #88: ambiguous marker must not KeyError ---
 # dbo:foo is an ObjectProperty AND two class-scoped DatatypeProperties
