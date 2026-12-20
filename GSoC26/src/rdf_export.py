@@ -91,14 +91,16 @@ GATE_VERIFIED = {"APPROVED", "OVERRIDE"}
 # controls); everything else — including non-ASCII, which N-Triples
 # allows as UTF-8 — is left as-is.
 _NT_FORBIDDEN = set(' "<>{}|^`\\')
-_STRUCTURAL = set("/?#[]")
+_STRUCTURAL = set("/?#[]%")
 
 
 def _encode_iri_part(text, structural=False):
     """Percent-encode characters illegal in an N-Triples IRI.
 
-    ``structural=True`` also encodes ``/?#[]`` (for local names, where
-    those would change the URI structure); full URIs keep them.
+    ``structural=True`` also encodes ``/?#[]%`` (for local names and
+    sentence IDs, where those would change the URI structure or, for
+    ``%``, collide with an already-encoded form — IDs ``a/b`` and
+    ``a%2Fb`` must not share a graph); full URIs keep them.
     """
     out = []
     for ch in text:
@@ -225,12 +227,51 @@ def _is_valid_datetime(value):
     The shape regex accepts e.g. "2026-02-30T25:00:00" — fromisoformat
     rejects the impossible day/hour (and a bad month, minute, second,
     or UTC offset), so invalid values fall back to a plain string.
+    The one form fromisoformat rejects but XSD permits is end-of-day
+    "24:00:00" (midnight at the end of the named day); that is valid
+    here and normalised by _normalise_end_of_day before emission.
     """
+    if _normalise_end_of_day(value) is not None:
+        return True
     try:
         datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
         return True
     except ValueError:
         return False
+
+
+_END_OF_DAY_RE = re.compile(
+    r"^(\d{4})-(\d{2})-(\d{2})[T ]24:00(:00(\.0+)?)?"
+    r"(Z|[+-]\d{2}:\d{2})?$")
+
+
+def _normalise_end_of_day(value):
+    """``2026-01-15T24:00:00Z`` -> ``2026-01-16T00:00:00Z``, else None.
+
+    XML Schema permits hour 24 only with zero minutes/seconds; it
+    denotes midnight at the end of the named day. Emitting the
+    equivalent next-day form keeps the instant, stays valid
+    xsd:dateTime, and parses in consumers (rdflib included) that
+    reject hour 24. An impossible date (2026-02-30T24:00:00) is not
+    normalised — it stays invalid and falls back to a string.
+    """
+    m = _END_OF_DAY_RE.match(value)
+    if not m:
+        return None
+    try:
+        day = datetime.date(int(m.group(1)), int(m.group(2)),
+                            int(m.group(3)))
+    except ValueError:
+        return None
+    tz = m.group(6) or ""
+    if tz and tz != "Z":
+        # Validate the offset the same way fromisoformat would.
+        try:
+            datetime.datetime.fromisoformat(
+                "2000-01-01T00:00:00" + tz)
+        except ValueError:
+            return None
+    return "{}T00:00:00{}".format(day + datetime.timedelta(days=1), tz)
 
 
 def _typed_literal(value, range_iri):
@@ -257,6 +298,8 @@ def _typed_literal(value, range_iri):
             return Literal(value, datatype=XSD.gYear), "xsd:gYear", False
     elif range_iri == xsd + "dateTime":
         if _DATETIME_RE.match(value) and _is_valid_datetime(value):
+            # End-of-day 24:00:00 is emitted as next-day 00:00:00.
+            value = _normalise_end_of_day(value) or value
             return Literal(value, datatype=XSD.dateTime), "xsd:dateTime", False
     elif range_iri in (xsd + "integer", xsd + "long", xsd + "int",
                        xsd + "short", xsd + "byte",
