@@ -233,11 +233,25 @@ def _is_valid_datetime(value):
     """
     if _normalise_end_of_day(value) is not None:
         return True
+    # fromisoformat accepts offset minutes >= 60 ("+10:99" -> +11:39)
+    # and offsets beyond the XSD timezone range (-14:00..+14:00).
+    tz = _TZ_RE.search(value)
+    if tz and not _is_valid_tz_offset(tz.group(0)):
+        return False
     try:
         datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
         return True
     except ValueError:
         return False
+
+
+_TZ_RE = re.compile(r"[+-]\d{2}:\d{2}$")
+
+
+def _is_valid_tz_offset(tz):
+    """XSD timezone offset: minutes 00-59, total within -14:00..+14:00."""
+    hours, minutes = int(tz[1:3]), int(tz[4:6])
+    return minutes <= 59 and hours * 60 + minutes <= 14 * 60
 
 
 _END_OF_DAY_RE = re.compile(
@@ -264,14 +278,15 @@ def _normalise_end_of_day(value):
     except ValueError:
         return None
     tz = m.group(6) or ""
-    if tz and tz != "Z":
-        # Validate the offset the same way fromisoformat would.
-        try:
-            datetime.datetime.fromisoformat(
-                "2000-01-01T00:00:00" + tz)
-        except ValueError:
-            return None
-    return "{}T00:00:00{}".format(day + datetime.timedelta(days=1), tz)
+    if tz and tz != "Z" and not _is_valid_tz_offset(tz):
+        return None
+    try:
+        next_day = day + datetime.timedelta(days=1)
+    except OverflowError:
+        # 9999-12-31T24:00:00 has no representable next day; the
+        # caller falls back to a counted plain string.
+        return None
+    return "{}T00:00:00{}".format(next_day, tz)
 
 
 def _typed_literal(value, range_iri):
