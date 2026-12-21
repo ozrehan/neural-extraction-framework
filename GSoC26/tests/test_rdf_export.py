@@ -164,6 +164,17 @@ check("24:00:01 is not end-of-day (falls back, counted)",
       _date_case("2026-01-15T24:00:01Z", rel="eventDate"), (None, 1))
 check("Feb 30 at 24:00:00 is still impossible (falls back, counted)",
       _date_case("2026-02-30T24:00:00Z", rel="eventDate"), (None, 1))
+check("offset minutes 99 at 24:00:00 invalid (falls back, counted)",
+      _date_case("2020-01-31T24:00:00+10:99", rel="eventDate"), (None, 1))
+check("offset minutes 99 in a normal dateTime invalid (falls back)",
+      _date_case("2020-01-31T10:00:00+10:99", rel="eventDate"), (None, 1))
+check("offset beyond +14:00 invalid (falls back, counted)",
+      _date_case("2020-01-31T10:00:00+15:00", rel="eventDate"), (None, 1))
+check("9999-12-31T24:00:00Z overflows next day (falls back, counted)",
+      _date_case("9999-12-31T24:00:00Z", rel="eventDate"), (None, 1))
+check("9999-12-30T24:00:00Z still normalises",
+      _datetime_value("9999-12-30T24:00:00Z"),
+      ("9999-12-31T00:00:00+00:00", XSD + "dateTime"))
 # Shape inference (no range): the same month check applies.
 g, st = rdf_export.export_record(
     record_for([{"sub": "X", "rel": "unknownPred", "obj": '"2026-13"'}]),
